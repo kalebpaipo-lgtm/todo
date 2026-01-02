@@ -1,0 +1,218 @@
+-- SERVICES
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+
+local LocalPlayer = Players.LocalPlayer
+
+-- SETTINGS
+local SETTINGS = {
+    ESP_ENABLED = false,
+    AIM_ENABLED = true,
+    AIM_HEAD_ONLY = true,
+    TEAM_CHECK = true,
+    NPC_ONLY = false,
+    ESP_DISTANCE = 300,
+    AIM_FOV = 150,
+    AIM_SMOOTHNESS = 0.12,
+    ESP_COLOR = Color3.fromRGB(255, 0, 0),
+    ESP_TRANSPARENCY = 0.6
+}
+
+local AIMING = false
+local ESPObjects = {}
+
+------------------------------------------------
+-- GUI
+------------------------------------------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "ESP_Aim_GUI"
+gui.Parent = LocalPlayer.PlayerGui
+
+-- PANEL
+local panel = Instance.new("Frame")
+panel.Size = UDim2.new(0, 220, 0, 300)
+panel.Position = UDim2.new(0, 20, 0, 100)
+panel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+panel.BorderSizePixel = 0
+panel.Parent = gui
+
+-- TITLE
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,0,0,40)
+title.Position = UDim2.new(0,0,0,0)
+title.BackgroundTransparency = 1
+title.Text = "Visual Helper"
+title.TextColor3 = Color3.fromRGB(255,255,255)
+title.TextScaled = true
+title.Font = Enum.Font.SourceSansBold
+title.Parent = panel
+
+-- Function to create toggle button
+local function createToggle(text, parent, initial)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -20, 0, 40)
+    btn.Position = UDim2.new(0, 10, 0, (#parent:GetChildren()-1)*50)
+    btn.Text = text..": "..(initial and "ON" or "OFF")
+    btn.TextColor3 = Color3.fromRGB(255,255,255)
+    btn.BackgroundColor3 = Color3.fromRGB(50,50,50)
+    btn.TextScaled = true
+    btn.Font = Enum.Font.SourceSansBold
+    btn.Parent = parent
+    return btn
+end
+
+-- CREATE TOGGLES
+local espBtn = createToggle("ESP", panel, SETTINGS.ESP_ENABLED)
+local aimBtn = createToggle("Aim Assist", panel, SETTINGS.AIM_ENABLED)
+local headBtn = createToggle("Solo Cabeza", panel, SETTINGS.AIM_HEAD_ONLY)
+local teamBtn = createToggle("Team Check", panel, SETTINGS.TEAM_CHECK)
+local npcBtn = createToggle("NPC Only", panel, SETTINGS.NPC_ONLY)
+
+-- COLOR PICKER (simple buttons)
+local colors = {Color3.fromRGB(255,0,0), Color3.fromRGB(0,255,0), Color3.fromRGB(0,0,255)}
+for i, c in ipairs(colors) do
+    local colorBtn = Instance.new("TextButton")
+    colorBtn.Size = UDim2.new(0, 50, 0, 30)
+    colorBtn.Position = UDim2.new(0, 10 + (i-1)*60, 0, 250)
+    colorBtn.BackgroundColor3 = c
+    colorBtn.Text = ""
+    colorBtn.Parent = panel
+    colorBtn.MouseButton1Click:Connect(function()
+        SETTINGS.ESP_COLOR = c
+        -- update all ESP colors
+        for _, h in pairs(ESPObjects) do
+            h.FillColor = c
+        end
+    end)
+end
+
+------------------------------------------------
+-- ESP FUNCTIONS
+------------------------------------------------
+local function createESP(model)
+    if ESPObjects[model] then return end
+    local h = Instance.new("Highlight")
+    h.Adornee = model
+    h.FillColor = SETTINGS.ESP_COLOR
+    h.FillTransparency = SETTINGS.ESP_TRANSPARENCY
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent = model
+    ESPObjects[model] = h
+end
+
+local function removeESP(model)
+    if ESPObjects[model] then
+        ESPObjects[model]:Destroy()
+        ESPObjects[model] = nil
+    end
+end
+
+local function isValidTarget(model, maxDist)
+    local hrp = model:FindFirstChild("HumanoidRootPart")
+    local hum = model:FindFirstChild("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return false end
+
+    if (Camera.CFrame.Position - hrp.Position).Magnitude > maxDist then return false end
+
+    local player = Players:GetPlayerFromCharacter(model)
+    if player then
+        if SETTINGS.NPC_ONLY then return false end
+        if SETTINGS.TEAM_CHECK and player.Team == LocalPlayer.Team then return false end
+    else
+        if not SETTINGS.NPC_ONLY then return false end
+    end
+    return true
+end
+
+------------------------------------------------
+-- ESP LOOP
+------------------------------------------------
+RunService.RenderStepped:Connect(function()
+    if not SETTINGS.ESP_ENABLED then
+        for m in pairs(ESPObjects) do removeESP(m) end
+        return
+    end
+    for _, model in ipairs(workspace:GetChildren()) do
+        if model:IsA("Model") and isValidTarget(model, SETTINGS.ESP_DISTANCE) then
+            createESP(model)
+        else
+            removeESP(model)
+        end
+    end
+end)
+
+------------------------------------------------
+-- AIM ASSIST
+------------------------------------------------
+local function getAimTarget()
+    local closest, dist
+    for _, model in ipairs(workspace:GetChildren()) do
+        if model:IsA("Model") and isValidTarget(model, SETTINGS.AIM_FOV) then
+            local part = SETTINGS.AIM_HEAD_ONLY
+                and model:FindFirstChild("Head")
+                or model:FindFirstChild("HumanoidRootPart")
+            if part then
+                local d = (Camera.CFrame.Position - part.Position).Magnitude
+                if not dist or d < dist then
+                    closest, dist = part, d
+                end
+            end
+        end
+    end
+    return closest
+end
+
+RunService.RenderStepped:Connect(function()
+    if AIMING and SETTINGS.AIM_ENABLED then
+        local target = getAimTarget()
+        if target then
+            Camera.CFrame = Camera.CFrame:Lerp(
+                CFrame.lookAt(Camera.CFrame.Position, target.Position),
+                SETTINGS.AIM_SMOOTHNESS
+            )
+        end
+    end
+end)
+
+------------------------------------------------
+-- INPUT (MOUSE + MANDO)
+------------------------------------------------
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2
+    or input.KeyCode == Enum.KeyCode.ButtonL2 then
+        AIMING = true
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2
+    or input.KeyCode == Enum.KeyCode.ButtonL2 then
+        AIMING = false
+    end
+end)
+
+------------------------------------------------
+-- GUI TOGGLE EVENTS
+------------------------------------------------
+espBtn.MouseButton1Click:Connect(function()
+    SETTINGS.ESP_ENABLED = not SETTINGS.ESP_ENABLED
+    espBtn.Text = "ESP: "..(SETTINGS.ESP_ENABLED and "ON" or "OFF")
+end)
+aimBtn.MouseButton1Click:Connect(function()
+    SETTINGS.AIM_ENABLED = not SETTINGS.AIM_ENABLED
+    aimBtn.Text = "Aim Assist: "..(SETTINGS.AIM_ENABLED and "ON" or "OFF")
+end)
+headBtn.MouseButton1Click:Connect(function()
+    SETTINGS.AIM_HEAD_ONLY = not SETTINGS.AIM_HEAD_ONLY
+    headBtn.Text = "Solo Cabeza: "..(SETTINGS.AIM_HEAD_ONLY and "ON" or "OFF")
+end)
+teamBtn.MouseButton1Click:Connect(function()
+    SETTINGS.TEAM_CHECK = not SETTINGS.TEAM_CHECK
+    teamBtn.Text = "Team Check: "..(SETTINGS.TEAM_CHECK and "ON" or "OFF")
+end)
+npcBtn.MouseButton1Click:Connect(function()
+    SETTINGS.NPC_ONLY = not SETTINGS.NPC_ONLY
+    npcBtn.Text = "NPC Only: "..(SETTINGS.NPC_ONLY and "ON" or "OFF")
+end)
